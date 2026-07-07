@@ -129,8 +129,21 @@ void PthreadAsyncIO::sync_h2d()
 
 void PthreadAsyncIO::write_tensor(int fd, torch::Tensor t, unsigned long long offset, callback_t callback, std::optional<torch::Tensor> pinned)
 {
-    auto stream = c10::cuda::getCurrentCUDAStream();
-    if (!t.is_cuda())
+    // Capture the current stream for the tensor's device so the GPU->CPU copy
+    // on the worker thread runs on the same stream the caller set (mirrors the
+    // CUDA behavior). Only one accelerator backend is expected to be active for
+    // a given tensor; the other stream optional stays empty.
+#ifndef DISABLE_CUDA
+    c10::optional<c10::cuda::CUDAStream> cuda_stream;
+    if (is_cuda_tensor(t))
+        cuda_stream = c10::cuda::getCurrentCUDAStream();
+#endif
+#ifndef DISABLE_MLU
+    c10::optional<torch_mlu::MLUStream> mlu_stream;
+    if (is_mlu_tensor(t))
+        mlu_stream = torch_mlu::getCurrentMLUStream();
+#endif
+    if (!is_device_tensor(t))
     {
         auto cur_h2d = this->h2d_in_progress.fetch_add(1); // already moved to cpu
         if (cur_h2d + 1 == this->total_h2d)
@@ -140,21 +153,38 @@ void PthreadAsyncIO::write_tensor(int fd, torch::Tensor t, unsigned long long of
         }
     }
     auto fut = this->pool.submit_task(
-        [this, fd, t, offset, pinned, stream]
+        [this, fd, t, offset, pinned
+#ifndef DISABLE_CUDA
+         , cuda_stream
+#endif
+#ifndef DISABLE_MLU
+         , mlu_stream
+#endif
+        ]
         {
             torch::Tensor cpu_tensor;
-            if (t.is_cuda())
+            if (is_device_tensor(t))
             {
-                at::cuda::CUDAStreamGuard guard(stream); // https://pytorch.org/cppdocs/notes/tensor_cuda_stream.html
-                if (pinned.has_value())
+#ifndef DISABLE_CUDA
+                if (is_cuda_tensor(t))
                 {
-                    pinned.value().copy_(t, /*non_blocking*/ false);
-                    cpu_tensor = pinned.value();
+                    at::cuda::CUDAStreamGuard guard(*cuda_stream); // https://pytorch.org/cppdocs/notes/tensor_cuda_stream.html
+                    cpu_tensor = to_cpu_sync(t, pinned);
                 }
                 else
-                {
-                    cpu_tensor = t.to(t.options().device(c10::DeviceType::CPU), /*non_blocking*/ false, /*copy*/ false); // modified from torch::Tensor::cpu()
-                }
+#endif
+#ifndef DISABLE_MLU
+                    if (is_mlu_tensor(t))
+                    {
+                        torch_mlu::mlu::MLUStreamGuard guard(*mlu_stream);
+                        cpu_tensor = to_cpu_sync(t, pinned);
+                    }
+                    else
+#endif
+                    {
+                        // Unknown device tensor; fall back to a plain CPU copy.
+                        cpu_tensor = to_cpu_sync(t, pinned);
+                    }
                 auto cur_h2d = this->h2d_in_progress.fetch_add(1);
                 if (cur_h2d + 1 == this->total_h2d)
                 { // notify when all h2d are completed and safe to optimizer.step()

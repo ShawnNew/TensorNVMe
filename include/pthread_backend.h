@@ -10,8 +10,7 @@
 #include <tuple>
 #include <functional>
 #include <iostream>
-#include <c10/cuda/CUDAStream.h>
-#include <c10/cuda/CUDAGuard.h>
+#include <c10/util/Optional.h>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -19,6 +18,7 @@
 #include "asyncio.h"
 #include "threadpool.hpp"
 #include "backend.h"
+#include "device_helper.h"
 #include <fstream>
 
 class PthreadAsyncIO : public AsyncIO

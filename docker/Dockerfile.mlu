@@ -1,0 +1,20 @@
+# Dockerfile for building TensorNVMe with MLU (Cambricon) support.
+#
+# Unlike the CUDA Dockerfile (./Dockerfile, based on hpcaitech/pytorch-cuda),
+# this image assumes a host with the Cambricon Neuware toolchain and an MLU
+# card. The base image must provide a torch_mlu-compatible PyTorch (a torch
+# built with WITH_MLU=1, plus the matching torch_mlu wheel). Pick the pair that
+# matches your Neuware/CNRT version (torch_mlu pins a specific CNRT ABI).
+#
+# Example base (replace with your environment's image):
+#   FROM neuware/pytorch-mlu:<torch-version>-<neuware-version>
+FROM yellow.hub.cambricon.com/cambricon_pytorch_container/cambricon_pytorch_container:v26.04.0-torch2.10.0-torchmlu1.32.2-ubuntu24.04-py312
+
+RUN git clone https://github.com/ShawnNew/TensorNVMe.git -b ncx-dev-mlu && cd TensorNVMe && \
+    pip install -r requirements.txt && \
+    WITH_ROOT=1 pip install -v --no-cache-dir .
+
+# Sanity-check the IO backends and the MLU device round-trip:
+#   tensornvme check
+#   python -c "import torch; from tensornvme.async_file_io import AsyncFileWriter; ..."
+RUN tensornvme check

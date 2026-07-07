@@ -128,21 +128,23 @@ void AIOAsyncIO::readv(int fd, const iovec *iov, unsigned int iovcnt, unsigned l
 
 void AIOAsyncIO::write_tensor(int fd, torch::Tensor t, unsigned long long offset, callback_t callback, std::optional<torch::Tensor> pinned)
 {
-    if (t.is_cuda())
+    torch::Tensor cpu_tensor = t;
+    if (is_device_tensor(t))
     {
-        if (pinned.has_value())
-        {
-            pinned.value().copy_(t);
-            t = pinned.value();
-        }
-        else
-        {
-            t = t.to(torch::kCPU);
-        }
+        cpu_tensor = to_cpu_sync(t, pinned);
     }
-    void *buffer = t.data_ptr();
-    size_t n_bytes = t.numel() * t.element_size();
-    this->write(fd, buffer, n_bytes, offset, callback);
+    // The async (libaio) write reads from cpu_tensor's data_ptr() after this
+    // function returns. The CPU tensor produced by to_cpu_sync() is a temporary
+    // (e.g. t.to(kCPU)); bind its lifetime to the completion callback so it is
+    // not freed (use-after-free -> buffer corruption) before the write completes.
+    void *buffer = cpu_tensor.data_ptr();
+    size_t n_bytes = cpu_tensor.numel() * cpu_tensor.element_size();
+    auto keepalive = [cpu_tensor, callback = std::move(callback)]()
+    {
+        if (callback)
+            callback();
+    };
+    this->write(fd, buffer, n_bytes, offset, keepalive);
 }
 
 void AIOAsyncIO::register_h2d(unsigned int num_tensors) {}

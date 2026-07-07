@@ -83,6 +83,19 @@ class NVMECPUAdam(CPUAdam):
                     self.torch_adam_update(p.data, p.grad.data, state['exp_avg'], state['exp_avg_sq'], group['lr'],
                                            beta1, beta2, group['eps'], group['weight_decay'], bias_correction1,
                                            bias_correction2, self.adamw_mode)
+                elif target_device.type == 'mlu':
+                    assert state['exp_avg'].device.type == 'mlu', "exp_avg should stay on mlu"
+                    assert state['exp_avg_sq'].device.type == 'mlu', "exp_avg should stay on mlu"
+
+                    bias_correction1 = 1 - beta1 ** state['step']
+                    bias_correction2 = 1 - beta2 ** state['step']
+
+                    # adam on mlu (Cambricon). Uses the same fused update as the
+                    # cuda branch; if torch_mlu lacks the op, fall back to the
+                    # eager adam expression in benchmark_adam.adam().
+                    self.torch_adam_update(p.data, p.grad.data, state['exp_avg'], state['exp_avg_sq'], group['lr'],
+                                           beta1, beta2, group['eps'], group['weight_decay'], bias_correction1,
+                                           bias_correction2, self.adamw_mode)
                 else:
                     raise RuntimeError
         return loss

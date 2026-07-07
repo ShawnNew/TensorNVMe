@@ -13,6 +13,15 @@ This package is only supported on Linux. `liburing` and `libaio` can be automati
 
 It will search `libaio` and `liburing` in `/usr/lib`, `/usr/lib64` and `$LD_LIBRARY_PATH`. If not found, backends will be installed in `~/.tensornvme`, and `~/.bashrc` will be modified to set `$LD_LIBRARY_PATH` correctly. **Please `source ~/.bashrc` after installation.** If you use other shells, please make sure `$LD_LIBRARY_PATH` is set correctly.
 
+> **If the automatic install of `libaio` fails:** `setup.py` fetches `libaio` from `https://pagure.io/libaio.git` via CMake `ExternalProject`. That host is unreachable in some sandboxed/restricted-network environments, which causes the build to fail on clone. In that case install `libaio` from your system package manager **before** running `pip install` — once `libaio.h` and `libaio.so` are present in a standard system path, the CMake `find_library` call short-circuits the fetch:
+> ```shell
+> # Debian / Ubuntu:
+> apt-get install -y libaio-dev
+> # RHEL / CentOS / Fedora:
+> # yum install -y libaio-devel   (or: dnf install -y libaio-devel)
+> ```
+> This provides `/usr/include/libaio.h` and `/usr/lib/x86_64-linux-gnu/libaio.{a,so}` (paths vary by distro). Then run `pip install -v --no-cache-dir .` **without** `DISABLE_AIO=1`, and the `aio` backend will compile and link against the system library. (The same trick works for `liburing` with `apt-get install -y liburing-dev` if `github.com/axboe/liburing.git` is unreachable.)
+
 > You must install pytorch and cmake before installing tensornvme. Once you upgrade pytorch, remember to reinstall tensornvme.
 
 ### From source

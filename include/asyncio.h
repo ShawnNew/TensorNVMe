@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <functional>
 #include <torch/torch.h>
+#include "device_helper.h"
 
 using callback_t = std::function<void()>;
 
